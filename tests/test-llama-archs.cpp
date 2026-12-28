@@ -1170,7 +1170,7 @@ static bool arch_supported(const llm_arch arch) {
     }
     if (arch == LLM_ARCH_CLEF_OMNI || arch == LLM_ARCH_MINICPM5_MOE || arch == LLM_ARCH_HY_V4_FLASH || arch == LLM_ARCH_ZAYA1 ||
         arch == LLM_ARCH_RAON1_MINI || arch == LLM_ARCH_MOSHI || arch == LLM_ARCH_ZONOS3 || arch == LLM_ARCH_KOKORO ||
-        arch == LLM_ARCH_TINY_VOCA || arch == LLM_ARCH_DOMYN_EDGE) {
+        arch == LLM_ARCH_TINY_VOCA || arch == LLM_ARCH_DOMYN_EDGE || arch == LLM_ARCH_ERGO) {
         return false; // [UPSYNC] upstream arch names only; the model code is backlog row UPSYNC-P2a
     }
     if (arch == LLM_ARCH_WAVTOKENIZER_DEC) {
