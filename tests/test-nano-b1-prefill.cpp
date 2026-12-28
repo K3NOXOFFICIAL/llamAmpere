@@ -499,6 +499,21 @@ int main() {
         CHECK(lru.map_of(-1, 8) == nullptr && lru.map_of(2, 8) == nullptr, "a layer out of range must get none");
     }
 
+    // LLAMA_B1_PHASE_SCRATCH_MIB: the configured value counts, but a kept MoE cache never gets the scratch of the pieces
+    {
+        const size_t MiB = (size_t) 1 << 20;
+        CHECK(llama_b1::phase_scratch_bytes(4096, 0, true, false) == 4096 * MiB, "the default floor must stay 4 GiB");
+        CHECK(llama_b1::phase_scratch_bytes(4096, 1856 * MiB, false, false) == 4096 * MiB, "the default must win over a smaller GEMM");
+        CHECK(llama_b1::phase_scratch_bytes(1024, 1856 * MiB, false, false) == 1856 * MiB, "the grouped GEMM must always fit");
+        CHECK(llama_b1::phase_scratch_bytes(1024, 0, true, false) == 1024 * MiB, "without a kept cache the configured value must count");
+        CHECK(llama_b1::phase_scratch_bytes(2048, 1856 * MiB, false, true) == 2048 * MiB, "a value the grouped GEMM fits in must count");
+        CHECK(llama_b1::phase_scratch_bytes(1024, 1856 * MiB, false, true) == 1856 * MiB, "the grouped GEMM must fit beside a kept cache");
+        CHECK(llama_b1::phase_scratch_bytes(1024, 0, true, true) == 4096 * MiB, "pieces beside a kept cache must keep the default");
+        CHECK(llama_b1::phase_scratch_bytes(0, 0, true, true) == 4096 * MiB, "0 must not switch the floor off beside a kept cache");
+        CHECK(llama_b1::phase_scratch_bytes(1024, 1856 * MiB, true, true) == 4096 * MiB, "more than 1024 experts run as pieces too");
+        CHECK(llama_b1::phase_scratch_bytes(8192, 0, true, true) == 8192 * MiB, "a larger value must count");
+    }
+
     if (g_failures > 0) {
         fprintf(stderr, "test-nano-b1-prefill: %d failures\n", g_failures);
         return 1;

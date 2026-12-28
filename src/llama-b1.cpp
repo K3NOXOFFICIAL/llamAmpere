@@ -784,8 +784,7 @@ bool llama_b1::begin(const std::vector<uint32_t> & ub_tokens, uint32_t group_ub_
     // deepseek41 runs the packed experts as grouped GEMMs only (no per-expert pieces, so no 4 GiB piece floor)
     const bool ffn_grouped_only = model.arch == LLM_ARCH_DEEPSEEK41;
     // LLAMA_B1_PHASE_SCRATCH_MIB: the per-expert piece floor of the packed FFN (default 4096 MiB)
-    size_t phase_scratch = ffn_requested && !ffn_grouped_only ?
-        (size_t) std::max<int64_t>(0, b1_env_int("LLAMA_B1_PHASE_SCRATCH_MIB", 4096)) << 20 : 0;
+    size_t phase_scratch = 0;
     if (ffn_requested && (ffn_grouped_only || b1_env_int("LLAMA_B1_FFN_MMID", 1) != 0)) {
         const size_t rows = (size_t) std::clamp<int64_t>(b1_env_int("LLAMA_B1_FFN_ROUTED_ROWS", 32768), 8192, 65536);
         uint32_t hidden = 0;
@@ -794,7 +793,17 @@ bool llama_b1::begin(const std::vector<uint32_t> & ub_tokens, uint32_t group_ub_
         }
         // Bound gathered input/output, transform copies, gate/up/GLU temporaries,
         // scalar scales and MMQ quantization storage before borrowing the cache.
-        phase_scratch = std::max(phase_scratch, rows * (4*n_embd + 8*hidden + 512) * sizeof(float));
+        phase_scratch = rows * (4*n_embd + 8*hidden + 512) * sizeof(float);
+    }
+    if (ffn_requested && !ffn_grouped_only) {
+        const int64_t mib = std::max<int64_t>(0, b1_env_int("LLAMA_B1_PHASE_SCRATCH_MIB", phase_scratch_default_mib));
+        const bool pieces = b1_env_int("LLAMA_B1_FFN_MMID", 1) == 0 || model.hparams.n_expert > 1024; // as grouped_mmid below
+        phase_scratch = phase_scratch_bytes(mib, phase_scratch, pieces, (bool) kept_fn);
+        if (kept_fn && mib < phase_scratch_default_mib && phase_scratch > ((size_t) mib << 20) && !phase_scratch_warned) {
+            phase_scratch_warned = true;
+            LLAMA_LOG_WARN("%s: [B1KEEP] LLAMA_B1_PHASE_SCRATCH_MIB=%lld is too low beside a kept MoE cache; the plan keeps "
+                    "%.0f MiB free\n", __func__, (long long) mib, phase_scratch/1048576.0);
+        }
     }
     const size_t keep_default = ffn_requested ? phase_scratch >> 20 : (size_t) std::max<int64_t>(0, default_keep_free_mib(nano_prefill));
     const size_t keep = std::max(phase_scratch, (size_t) std::max<int64_t>(0,

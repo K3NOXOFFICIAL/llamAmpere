@@ -14,7 +14,7 @@ table row (the useful sizes depend on the card).
 | `LLAMA_B1_KEEP_CACHE_TIER` | 1 | keep the experts the RAM tier does not hold first |
 | `LLAMA_B1_KEEP_WHOLE` | 0 | the kept cache also serves whole-layer reads: kept experts are copied device to device, the rest of the layer is streamed. The plan asks for two expert slots and has the cache give back what two slots lack |
 | `LLAMA_B1_KEEP_ONE_SLOT` | 0 | with `LLAMA_B1_KEEP_WHOLE=1`, fall back to the one-slot plan (each layer's copy waits for the previous layer's compute) instead of shrinking the kept cache further |
-| `LLAMA_B1_PHASE_SCRATCH_MIB` | 4096 | VRAM the plan keeps free for the packed FFN's per-expert pieces (all packed-FFN models but deepseek41). The default is the previous fixed value |
+| `LLAMA_B1_PHASE_SCRATCH_MIB` | 4096 | VRAM the plan keeps free for the packed FFN's per-expert pieces (all packed-FFN models but deepseek41). The default is the previous fixed value. While part of the cache is kept, a value below what the plan needs is raised with a warning: to the size of one grouped GEMM, or to 4096 when the experts run as single pieces (`LLAMA_B1_FFN_MMID=0`, or more than 1024 experts) |
 
 Requirements: `LLAMA_B1=1`, `LLAMA_B1_CTX_CACHE_LEND=1`, `LLAMA_B1_FFN=1`, `LLAMA_B1_KEEP_CACHE_MIB=N`, a MoE cache with
 VMM banks whose layout matches the streamed expert tensors (checked per tensor; a mismatch lends the whole cache as

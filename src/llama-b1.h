@@ -237,6 +237,16 @@ public:
     static size_t cache_keep_bytes(size_t held, size_t lack, size_t min_keep) {
         return held > lack && held - lack >= min_keep ? held - lack : 0;
     }
+    // VRAM a packed-FFN plan keeps free for its phase scratch. mib: LLAMA_B1_PHASE_SCRATCH_MIB; grouped: what one grouped
+    // GEMM needs, 0 without them; pieces: per-expert GEMMs run, their use has no bound here. A kept MoE cache takes the
+    // VRAM the plan leaves, so nothing else covers a shortfall: the pieces then keep the default at least.
+    static constexpr int64_t phase_scratch_default_mib = 4096;
+    static size_t phase_scratch_bytes(int64_t mib, size_t grouped, bool pieces, bool cache_kept) {
+        if (cache_kept && pieces) {
+            mib = std::max(mib, phase_scratch_default_mib);
+        }
+        return std::max((size_t) std::max<int64_t>(0, mib) << 20, grouped);
+    }
     static int64_t default_keep_free_mib(bool nano) {
         if (const char * value = std::getenv("LLAMA_B1_KEEP_FREE_MIB"); value && *value) {
             return std::atoll(value);
@@ -693,6 +703,7 @@ private:
     // [B1KEEP] the kept part of the lent cache (see set_kept_cache())
     std::function<kept_bank(const ggml_tensor *)> kept_fn;
     bool whole_one_slot = false;
+    bool phase_scratch_warned = false;
     std::vector<kept_bank> kept_of;   // exps index: its kept bank for this plan (bank == nullptr: none usable)
     ggml_context * ctx_d2d = nullptr; // views of the device-to-device copies (reset per tensor)
     uint64_t kept_d2d_bytes = 0;      // expert bytes copied from the kept cache
