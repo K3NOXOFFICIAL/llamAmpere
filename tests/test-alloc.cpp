@@ -128,6 +128,10 @@ static bool dummy_backend_device_supports_buft(ggml_backend_dev_t device, ggml_b
     return device->context == buft->context;
 }
 
+static void dummy_backend_device_get_props(ggml_backend_dev_t dev, ggml_backend_dev_props * props) {
+    props->type = dummy_backend_device_get_type(dev);
+}
+
 // ggml_backend interface
 
 static const char * dummy_backend_get_name(ggml_backend_t /*backend*/) {
@@ -157,6 +161,7 @@ static dummy_backend dummy_backend_init(size_t max_buffer_size, size_t alignment
 
     b.context->device.context             = b.context.get();
     b.context->device.iface.get_type      = dummy_backend_device_get_type;
+    b.context->device.iface.get_props     = dummy_backend_device_get_props;
     b.context->device.iface.supports_op   = dummy_backend_device_supports_op;
     b.context->device.iface.supports_buft = dummy_backend_device_supports_buft;
 
