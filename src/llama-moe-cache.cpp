@@ -7259,12 +7259,16 @@ struct llama_moe_cache::impl {
         }
         const binding & b = it->second;
         const int32_t ig = layers[b.il].ig;
-        if (ig < 0 || ig >= (int32_t) keep_n.size() || keep_n[ig] <= 0 || groups[ig].lru.slot_map[b.il] == nullptr) {
+        if (ig < 0 || ig >= (int32_t) keep_n.size() || keep_n[ig] <= 0) {
+            return nullptr;
+        }
+        const int32_t * slots = groups[ig].lru.map_of(b.il, w->ne[2]); // the callers index slots[e] for all e < w->ne[2]
+        if (slots == nullptr) {
             return nullptr;
         }
         *bank   = groups[ig].banks[b.ip];
         *n_keep = keep_n[ig];
-        return groups[ig].lru.slot_map[b.il];
+        return slots;
     }
 
     size_t suspend() {

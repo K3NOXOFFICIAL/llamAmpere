@@ -383,6 +383,11 @@ struct moe_cache_lru {
         g_len++;
     }
 
+    // the slot map of layer il for a caller that reads n entries of it; nullptr when it does not hold that many
+    const int32_t * map_of(int32_t il, int64_t n) const {
+        return il >= 0 && il < (int32_t) slot_map.size() && n <= n_expert ? slot_map[il] : nullptr;
+    }
+
     // [B1KEEP] the expert of slot s, with its place in its LRU list, moves to slot perm[s] (perm: a permutation of the
     // slots); the slot maps follow. The bank bytes are the caller's to move. Ghost lists and ranks are per key: unchanged.
     void permute(const std::vector<int32_t> & perm) {

@@ -1,4 +1,5 @@
 #include "llama-b1.h"
+#include "llama-moe-cache-lru.h"
 #include "llama-moe-reserve.h"
 
 #include <cmath>
@@ -483,6 +484,19 @@ int main() {
         CHECK(llama_b1::cache_keep_bytes(1024 * MiB, 768 * MiB + 1, 256 * MiB) == 0, "less than the minimum must lend all");
         CHECK(llama_b1::cache_keep_bytes(512 * MiB, 513 * MiB, 0) == 0, "a plan that lacks more than the cache holds must not wrap");
         CHECK(llama_b1::cache_keep_bytes(512 * MiB, 512 * MiB, 0) == 0, "nothing left must lend all");
+    }
+
+    // the kept cache hands out a slot map only when it covers every expert of the streamed tensor
+    {
+        std::vector<int32_t> map0(8, 4);
+        moe_cache_lru lru;
+        lru.init(2, 8, 4);
+        lru.slot_map[0] = map0.data();
+        CHECK(lru.map_of(0, 8) == map0.data(), "a map of the tensor's size must be handed out");
+        CHECK(lru.map_of(0, 6) == map0.data(), "a tensor with fewer experts reads a prefix");
+        CHECK(lru.map_of(0, 9) == nullptr, "a tensor with more experts than the map must get none");
+        CHECK(lru.map_of(1, 8) == nullptr, "a layer without a map must get none");
+        CHECK(lru.map_of(-1, 8) == nullptr && lru.map_of(2, 8) == nullptr, "a layer out of range must get none");
     }
 
     if (g_failures > 0) {
