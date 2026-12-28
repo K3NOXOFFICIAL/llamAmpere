@@ -232,6 +232,11 @@ public:
         const int64_t mib = value && *value ? std::atoll(value) : 4096;
         return (size_t) std::clamp<int64_t>(mib, 256, 65536) << 20;
     }
+    // what the context MoE cache may keep of held bytes when the prompt takes lack of them; 0: less than min_keep would
+    // stay, lend the whole cache (Nano partial suspend and LLAMA_B1_KEEP_CACHE_MIB)
+    static size_t cache_keep_bytes(size_t held, size_t lack, size_t min_keep) {
+        return held > lack && held - lack >= min_keep ? held - lack : 0;
+    }
     static int64_t default_keep_free_mib(bool nano) {
         if (const char * value = std::getenv("LLAMA_B1_KEEP_FREE_MIB"); value && *value) {
             return std::atoll(value);

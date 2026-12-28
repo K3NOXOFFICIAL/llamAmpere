@@ -1521,6 +1521,8 @@ private:
     // ends the B1 call (b1->end) and gives the MoE expert cache back if the call suspended it
     void b1_end(bool failed);
     bool b1_cache_graph_reset();
+    size_t b1_cache_lend(size_t keep_bytes);
+    size_t b1_cache_lend_rest();
     void b1_cache_resume();
     bool b1_plan_kept(const std::vector<uint32_t> & sizes, uint32_t group_ub, size_t lend_cap, bool final_home,
             bool lean_legacy, bool packed_ffn); // [B1KEEP]

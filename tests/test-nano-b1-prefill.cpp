@@ -471,6 +471,20 @@ int main() {
         CHECK(llama_b1::nano_tail_tokens() == 64, "the full tail must not change the Nano tail rung");
     }
 
+    // what a partly lent context MoE cache keeps (the Nano rule leaves more than 1 GiB, LLAMA_B1_KEEP_CACHE_MIN_MIB at least N)
+    {
+        const size_t MiB = (size_t) 1 << 20;
+        const size_t nano_min = 1024 * MiB + 1;
+        CHECK(llama_b1::cache_keep_bytes(4096 * MiB, 0, nano_min) == 4096 * MiB, "a plan that fits must keep the whole cache");
+        CHECK(llama_b1::cache_keep_bytes(4096 * MiB, 1000 * MiB, nano_min) == 3096 * MiB, "the cache gives back what the plan lacks");
+        CHECK(llama_b1::cache_keep_bytes(4096 * MiB, 3072 * MiB, nano_min) == 0, "exactly 1 GiB left must lend all for Nano");
+        CHECK(llama_b1::cache_keep_bytes(4096 * MiB, 3072 * MiB - 1, nano_min) == 1024 * MiB + 1, "more than 1 GiB left must stay for Nano");
+        CHECK(llama_b1::cache_keep_bytes(1024 * MiB, 768 * MiB, 256 * MiB) == 256 * MiB, "exactly the minimum must stay");
+        CHECK(llama_b1::cache_keep_bytes(1024 * MiB, 768 * MiB + 1, 256 * MiB) == 0, "less than the minimum must lend all");
+        CHECK(llama_b1::cache_keep_bytes(512 * MiB, 513 * MiB, 0) == 0, "a plan that lacks more than the cache holds must not wrap");
+        CHECK(llama_b1::cache_keep_bytes(512 * MiB, 512 * MiB, 0) == 0, "nothing left must lend all");
+    }
+
     if (g_failures > 0) {
         fprintf(stderr, "test-nano-b1-prefill: %d failures\n", g_failures);
         return 1;

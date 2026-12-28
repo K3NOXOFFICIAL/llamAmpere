@@ -19089,17 +19089,13 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
         // sending the prompt down the normal path; b1_cache_resume() gives them back and refills them for decode
         // (the same suspend / resume state as the Nano layer-major prompt, with its step-down and retry)
         synchronize();
-        // with KV-to-MoE lending armed the live size counts, KV pages may occupy the rest (as in the Nano block below)
-        b1_ctx_moe_orig_size = moe_cache->kvtail_armed()
-                ? moe_cache->size()
-                : std::max(b1_ctx_moe_orig_size, moe_cache->size());
         // [B1KEEP] LLAMA_B1_KEEP_CACHE_MIB=N|auto: the banks stay mapped for now (a partial loan of every slot); the plan
         // below then gives back only what it lacks, keeping the hottest experts, and copies the routed experts the kept
         // slots hold device to device. Needs the VMM banks; otherwise (or N MiB that leave nothing) the whole cache is lent.
         const int64_t keep_mib = llama_b1_keep_cache_mib();
         size_t lent = 0;
         if (keep_mib != 0 && moe_cache->elastic_capable()) {
-            lent = moe_cache->suspend_keep(SIZE_MAX);
+            lent = b1_cache_lend(SIZE_MAX);
             if (moe_cache->suspended() && moe_cache->partial() && keep_mib > 0 &&
                     moe_cache->kept_bytes() > ((size_t) keep_mib << 20)) {
                 lent += moe_cache->keep_shrink((size_t) keep_mib << 20, b1_ctx_env("LLAMA_B1_KEEP_CACHE_TIER", 1) != 0);
@@ -19111,7 +19107,7 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
                 LLAMA_LOG_WARN("%s: [B1KEEP] LLAMA_B1_KEEP_CACHE_MIB is set but the MoE cache banks are not in a VMM buffer "
                         "(one CUDA device with VMM needed); prompts take the whole cache\n", __func__);
             }
-            lent = moe_cache->suspend();
+            lent = b1_cache_lend(0);
         }
         if (b1_cache_kept || lent > 0 || moe_cache_allocated_bytes() == 0) {
             b1_ctx_moe_suspended = true;
@@ -19294,11 +19290,6 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
             ? (max_ub_tok * (size_t(384) << 10) + kv_seq_cells * 256u + (size_t(512) << 20))
             : (max_ub_tok * kv_seq_cells * 6u + (size_t(512) << 20));
         if (moe_cache && !moe_cache->suspended()) {
-            // When KV-to-MoE lending is armed, preserve the current post-reclaim live size so B1 resume
-            // never attempts to resize back to a stale pre-reclaim size that KV pages now occupy.
-            b1_ctx_moe_orig_size = moe_cache->kvtail_armed()
-                    ? moe_cache->size()
-                    : std::max(b1_ctx_moe_orig_size, moe_cache->size());
             const bool partial_on = !ggml_defaults_legacy() &&
                     b1_ctx_env("LLAMA_NANO_B1_PARTIAL_SUSPEND", 1) != 0;
             bool did_partial = false;
@@ -19321,10 +19312,9 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
                 const size_t safety = (size_t) 512 << 20;
                 const size_t total_need = slot2 + carry_need + nano_est_dsa_bytes + keep_free + safety;
                 const size_t need_from_cache = total_need > free_vram ? (total_need - free_vram) : 0;
-                const size_t cur_sz = moe_cache->size();
-                if (cur_sz > need_from_cache + ((size_t) 1024 << 20)) {
-                    const size_t keep_bytes = cur_sz - need_from_cache;
-                    const size_t freed = moe_cache->suspend_keep(keep_bytes);
+                const size_t keep_bytes = llama_b1::cache_keep_bytes(moe_cache->size(), need_from_cache, ((size_t) 1024 << 20) + 1);
+                if (keep_bytes > 0) {
+                    const size_t freed = b1_cache_lend(keep_bytes);
                     b1_ctx_moe_suspended = true;
                     did_partial = true;
                     LLAMA_LOG_INFO("%s: [NANO-B1] partial-suspended context MoE cache for layer-major prefill (freed %.1f MiB, kept %.1f MiB)\n",
@@ -19332,7 +19322,7 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
                 }
             }
             if (!did_partial) {
-                const size_t freed = moe_cache->suspend();
+                const size_t freed = b1_cache_lend(0);
                 b1_ctx_moe_suspended = true;
                 LLAMA_LOG_INFO("%s: [NANO-B1] suspended context MoE cache for layer-major prefill (freed %.1f MiB)\n",
                         __func__, freed / 1048576.0);
@@ -19351,7 +19341,7 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
         b1->set_extra_keep(0);
     }
     if (!planned && nano_b1 && moe_cache && moe_cache->partial()) {
-        const size_t extra_freed = moe_cache->suspend();
+        const size_t extra_freed = b1_cache_lend_rest();
         LLAMA_LOG_WARN("%s: [NANO-B1] partial suspend insufficient for B1 plan; escalated to full suspend (+%.1f MiB freed)\n",
                 __func__, extra_freed / 1048576.0);
         b1->set_extra_keep(nano_est_dsa_bytes);
@@ -19440,7 +19430,7 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
         bool reserved = (b1->n_groups() == 1 || allow_multi_pass) && b1_reserve_legacy_layers(sizes, n_outputs_all);
         if (!reserved && nano_b1 && moe_cache && moe_cache->partial()) {
             b1->end(true);
-            const size_t extra_freed = moe_cache->suspend();
+            const size_t extra_freed = b1_cache_lend_rest();
             LLAMA_LOG_WARN("%s: [NANO-B1] partial suspend insufficient for legacy layer reserve; escalated to full suspend (+%.1f MiB freed)\n",
                     __func__, extra_freed / 1048576.0);
             b1->set_extra_keep(nano_est_dsa_bytes);
@@ -20113,6 +20103,27 @@ void llama_context::b1_cache_resume_pending(uint32_t n_tokens_all) {
     b1_cache_resume();
 }
 
+// The context MoE cache goes to a layer-major prompt: the first keep_bytes stay mapped with their experts (needs the VMM
+// banks), 0 = the whole cache. The Nano prompt sizes keep_bytes before its plan; LLAMA_B1_CTX_CACHE_LEND lends the whole
+// cache or, with LLAMA_B1_KEEP_CACHE_MIB, starts with all of it kept and shrinks to the plan (b1_plan_kept()).
+// b1_cache_resume() gives the cache back for both. Returns the bytes freed.
+size_t llama_context::b1_cache_lend(size_t keep_bytes) {
+    // With KV-to-MoE lending armed the live size counts: a resume must never grow back to a stale size whose pages the
+    // KV cache occupies now.
+    b1_ctx_moe_orig_size = moe_cache->kvtail_armed()
+            ? moe_cache->size()
+            : std::max(b1_ctx_moe_orig_size, moe_cache->size());
+    return keep_bytes > 0 ? moe_cache->suspend_keep(keep_bytes) : moe_cache->suspend();
+}
+
+// the plan does not fit beside the kept part: the prompt takes that too
+size_t llama_context::b1_cache_lend_rest() {
+    b1_cache_kept = false;
+    b1->set_kept_cache(nullptr);
+    b1->set_whole_one_slot(false);
+    return moe_cache->suspend();
+}
+
 // [B1KEEP] plan a layer-major call while the lent cache keeps part of its banks: one group with one expert slot,
 // leaving LLAMA_B1_KEEP_CACHE_MARGIN_MIB (default 1024) free beyond the plan's own keep reserve. When it lacks VRAM,
 // the cache gives back what is missing (keeping its hottest experts) and the plan is made again; when the kept part
@@ -20146,14 +20157,15 @@ bool llama_context::b1_plan_kept(const std::vector<uint32_t> & sizes, uint32_t g
         const size_t kept = moe_cache->kept_bytes();
         // the kept ranges are rounded out to whole pages per bank: give back a little more than the plan lacks
         const size_t slack = (size_t) 64 << 20;
-        if (lack == 0 || lack == SIZE_MAX || kept <= lack + slack || kept - lack - slack < min_keep) {
+        const size_t keep  = lack == 0 || lack == SIZE_MAX ? 0 : llama_b1::cache_keep_bytes(kept, lack + slack, min_keep);
+        if (keep == 0) {
             why = lack == SIZE_MAX ? "no one-group plan exists for this call" :
                   lack == 0        ? "the plan failed for a reason other than VRAM" :
                                      "the plan needs more of the cache than it may keep";
             break;
         }
         synchronize();
-        moe_cache->keep_shrink(kept - lack - slack, tier_first);
+        moe_cache->keep_shrink(keep, tier_first);
         if (!moe_cache->partial()) {
             why = "the cache could not keep its pages";
             break;
@@ -20164,10 +20176,7 @@ bool llama_context::b1_plan_kept(const std::vector<uint32_t> & sizes, uint32_t g
     }
     // the whole cache goes to the prompt, as without LLAMA_B1_KEEP_CACHE_MIB
     synchronize();
-    const size_t freed = moe_cache->suspend();
-    b1_cache_kept = false;
-    b1->set_kept_cache(nullptr);
-    b1->set_whole_one_slot(false);
+    const size_t freed = b1_cache_lend_rest();
     LLAMA_LOG_WARN("%s: [B1KEEP] lending the whole MoE cache to this prompt (%.0f MiB more): %s\n", __func__,
             freed/1048576.0, why);
     return false;
