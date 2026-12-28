@@ -486,6 +486,17 @@ int main() {
         CHECK(llama_b1::cache_keep_bytes(512 * MiB, 512 * MiB, 0) == 0, "nothing left must lend all");
     }
 
+    // the size a lent context MoE cache grows back to, with and without an armed KV tail
+    {
+        const size_t MiB = (size_t) 1 << 20;
+        CHECK(llama_b1::cache_resume_target(0, 4096 * MiB, false) == 4096 * MiB, "the first lend must resume to the live size");
+        CHECK(llama_b1::cache_resume_target(4096 * MiB, 3072 * MiB, false) == 4096 * MiB, "a stepped-down cache must still grow back to its earlier size");
+        CHECK(llama_b1::cache_resume_target(3072 * MiB, 4096 * MiB, false) == 4096 * MiB, "a cache that grew must resume to the larger size");
+        CHECK(llama_b1::cache_resume_target(0, 4096 * MiB, true) == 4096 * MiB, "the first lend with an armed KV tail must resume to the live size");
+        CHECK(llama_b1::cache_resume_target(4096 * MiB, 3072 * MiB, true) == 3072 * MiB, "an armed KV tail must not grow back over pages the KV cache took");
+        CHECK(llama_b1::cache_resume_target(3072 * MiB, 4096 * MiB, true) == 4096 * MiB, "an armed KV tail must resume to the live size after the KV cache gave pages back");
+    }
+
     // the kept cache hands out a slot map only when it covers every expert of the streamed tensor
     {
         std::vector<int32_t> map0(8, 4);

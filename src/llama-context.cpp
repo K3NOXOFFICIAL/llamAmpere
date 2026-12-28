@@ -20108,11 +20108,7 @@ void llama_context::b1_cache_resume_pending(uint32_t n_tokens_all) {
 // cache or, with LLAMA_B1_KEEP_CACHE_MIB, starts with all of it kept and shrinks to the plan (b1_plan_kept()).
 // b1_cache_resume() gives the cache back for both. Returns the bytes freed.
 size_t llama_context::b1_cache_lend(size_t keep_bytes) {
-    // With KV-to-MoE lending armed the live size counts: a resume must never grow back to a stale size whose pages the
-    // KV cache occupies now.
-    b1_ctx_moe_orig_size = moe_cache->kvtail_armed()
-            ? moe_cache->size()
-            : std::max(b1_ctx_moe_orig_size, moe_cache->size());
+    b1_ctx_moe_orig_size = llama_b1::cache_resume_target(b1_ctx_moe_orig_size, moe_cache->size(), moe_cache->kvtail_armed());
     return keep_bytes > 0 ? moe_cache->suspend_keep(keep_bytes) : moe_cache->suspend();
 }
 

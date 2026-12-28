@@ -237,6 +237,12 @@ public:
     static size_t cache_keep_bytes(size_t held, size_t lack, size_t min_keep) {
         return held > lack && held - lack >= min_keep ? held - lack : 0;
     }
+    // size a lent context MoE cache grows back to. prev: the target of an earlier lend that has not fully resumed yet.
+    // armed: the KV cache can hold pages of the cache tail (KV-to-MoE lending); then only the live size counts, a resume
+    // must never grow back to a stale size whose pages the KV cache occupies now.
+    static size_t cache_resume_target(size_t prev, size_t live, bool armed) {
+        return armed ? live : std::max(prev, live);
+    }
     // VRAM a packed-FFN plan keeps free for its phase scratch. mib: LLAMA_B1_PHASE_SCRATCH_MIB; grouped: what one grouped
     // GEMM needs, 0 without them; pieces: per-expert GEMMs run, their use has no bound here. A kept MoE cache takes the
     // VRAM the plan leaves, so nothing else covers a shortfall: the pieces then keep the default at least.
