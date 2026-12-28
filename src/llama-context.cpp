@@ -19087,7 +19087,10 @@ int llama_context::b1_prepare(llama_memory_context_i * mctx, const llama_batch_e
         // sending the prompt down the normal path; b1_cache_resume() gives them back and refills them for decode
         // (the same suspend / resume state as the Nano layer-major prompt, with its step-down and retry)
         synchronize();
-        b1_ctx_moe_orig_size = std::max(b1_ctx_moe_orig_size, moe_cache->size());
+        // with KV-to-MoE lending armed the live size counts, KV pages may occupy the rest (as in the Nano block below)
+        b1_ctx_moe_orig_size = moe_cache->kvtail_armed()
+                ? moe_cache->size()
+                : std::max(b1_ctx_moe_orig_size, moe_cache->size());
         const size_t lent = moe_cache->suspend();
         if (lent > 0 || moe_cache_allocated_bytes() == 0) {
             b1_ctx_moe_suspended = true;
