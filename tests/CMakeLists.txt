@@ -286,6 +286,7 @@ llama_build_and_test(test-h2d-budget.cpp) # [HOSTKV08-INK] shared host-to-device
 llama_build_and_test(test-kv-dryrun-purge.cpp) # INKKV shared SWA staging: the prepare() dry run restores purged cells (pure, no model)
 llama_build_and_test(test-moe-host-pin-plan.cpp ../src/llama-moe-host-pin-plan.cpp) # [PINHOST-PARTIAL] RAM floor, WDDM guard, layer planner, rollback (pure, no model)
 target_include_directories(test-moe-host-pin-plan PRIVATE ${PROJECT_SOURCE_DIR}/src)
+llama_build_and_test(test-kv-cells-count.cpp) # llama_kv_cells::seq_n_cells(seq, p_min) counts from the nearer end (pure, no model)
 # prompt-cache state round trip over every KV / drafter / recurrent-state type (needs an MTP model: -m)
 llama_build(test-prompt-cache-types.cpp)
 
